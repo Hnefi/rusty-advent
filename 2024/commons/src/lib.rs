@@ -1,4 +1,6 @@
-mod list;
+pub mod array_utilities;
+pub mod graph;
+pub mod list;
 
 pub mod io_utilities {
     pub fn read_file_to_string(file_name: &String) -> String {

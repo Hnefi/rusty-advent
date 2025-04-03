@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fmt::Debug;
 
 use commons::{arg_parsing::get_file_name_or_quit, io_utilities::read_file_to_string};
