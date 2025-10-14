@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use commons::array_utilities::TwoDimensionalArray;
 use commons::{arg_parsing::get_file_name_or_quit, io_utilities::read_file_lines};
@@ -16,6 +16,7 @@ impl GardenPlot {
 }
 
 struct RegionCost {
+    plant: char,
     area: usize,
     perimeter: usize,
 }
@@ -44,6 +45,13 @@ impl Direction {
     }
 }
 
+#[derive(Debug, Clone)]
+struct Edge {
+    start_idx: usize,
+    end_idx: usize,
+    direction: Direction,
+}
+
 fn get_idx_in_direction(current_idx: usize, dir: Direction, line_length: usize, num_rows: usize) -> Option<usize> {
     let row = current_idx / line_length;
     let col = current_idx % line_length;
@@ -61,15 +69,22 @@ fn is_same_region(idx: usize, region_id: usize, gardens: &TwoDimensionalArray<Ga
     gardens.data[idx].region == Some(region_id)
 }
 
-fn add_to_perimeter(perimeter: &mut usize) {
-    *perimeter += 1;
-}
+fn trace_region_boundary(
+    start_idx: usize,
+    region_id: usize,
+    gardens: &TwoDimensionalArray<GardenPlot>,
+) -> (Vec<Edge>, usize) {
+    // Start moving right because the caller always starts at the smallest index
+    // which is the top-left corner in a 2D grid.
+    let starting_direction = Direction::Right;
 
-fn trace_region_boundary(start_idx: usize, region_id: usize, gardens: &TwoDimensionalArray<GardenPlot>) -> usize {
+    let mut edges = Vec::new();
     let mut perimeter = 0;
     let mut current_idx = start_idx;
-    let mut current_dir = Direction::Up;  // Start moving up
+    let mut current_dir = starting_direction;
     let mut start_found = false;
+    let mut edge_start_idx = start_idx;
+    let mut edge_dir = current_dir;
 
     assert!(gardens.data.len() % gardens.line_length == 0);
     let num_rows = gardens.data.len() / gardens.line_length;
@@ -80,39 +95,95 @@ fn trace_region_boundary(start_idx: usize, region_id: usize, gardens: &TwoDimens
         let left_idx = get_idx_in_direction(current_idx, left_dir, gardens.line_length, num_rows);
         // If left cell is outside grid or different region, we're on a boundary
         if left_idx.is_none() || !is_same_region(left_idx.unwrap(), region_id, gardens) {
+            // TODO: Maybe remove this, it might be too complicated and unnecessary.
+            // The left index is in a different region, so we add its region ID to the "boundary_regions" set.
+            // If the left index is not yet assigned to a region, it cannot possibly enclose this region, because
+            // otherwise it must have been encountered already during the region discovery (because it happens in order)
+            // of indices defined by the 2D array.
+            // if let Some(left_idx) = left_idx {
+            //     if let Some(region_id) = gardens.data[left_idx].region {
+            //         boundary_regions.insert(region_id);
+            //     }
+            // }
             
             // Try to move forward
             if let Some(next_idx) = get_idx_in_direction(current_idx, current_dir, gardens.line_length, num_rows) {
                 if is_same_region(next_idx, region_id, gardens) {
+                    // If direction changes, close the previous edge and start a new one
+                    if current_dir != edge_dir {
+                        edges.push(Edge {
+                            start_idx: edge_start_idx,
+                            end_idx: current_idx,
+                            direction: edge_dir,
+                        });
+                        edge_start_idx = current_idx;
+                        edge_dir = current_dir;
+                    }
                     current_idx = next_idx;
                 } else {
                     // Can't move forward, turn right
                     current_dir = current_dir.turn_right();
                     // Count this as part of perimeter. For conceptual understanding, this "count"
                     // corresponds to the edge _on the left of the current plot_.
-                    add_to_perimeter(&mut perimeter);
+                    perimeter += 1;
                 }
             } else {
-                // Hit grid boundary, turn right
+                // Hit grid boundary, turn right and mark that this region is NOT enclosed by a surrounding one,
+                // because we've hit the edge of the grid.
                 current_dir = current_dir.turn_right();
-                // Count this as part of perimeter. For conceptual understanding, this "count"
-                // corresponds to the edge _on the left of the current plot_.
-                add_to_perimeter(&mut perimeter);
+                perimeter += 1;
             }
         } else {
-            add_to_perimeter(&mut perimeter);
-            // No boundary to left, so move left and keep boundary on our left
+            // No boundary to the left, so we now turn left and continue tracing.
+            // Also close the previous edge and start a new one
+            if left_dir != edge_dir {
+                edges.push(Edge {
+                    start_idx: edge_start_idx,
+                    end_idx: current_idx,
+                    direction: edge_dir,
+                });
+                edge_start_idx = current_idx;
+                edge_dir = left_dir;
+            }
+            perimeter += 1;
             current_idx = left_idx.unwrap();
             current_dir = left_dir;
         }
         // Check if we've completed the circuit
-        if start_found && current_idx == start_idx && current_dir == Direction::Up {
+        if start_found && current_idx == start_idx && current_dir == starting_direction {
+            // Close the last edge
+            edges.push(Edge {
+                start_idx: edge_start_idx,
+                end_idx: current_idx,
+                direction: edge_dir,
+            });
             break;
         }
         start_found = true;
     }
-    
-    perimeter
+    (edges, perimeter)
+
+    // TODO: Probably can remove this, it's related to an old way of handling regions.
+    // region_costs.get_mut(&region_id).unwrap().perimeter = perimeter;
+
+    // let mut all_boundary_regions_same = false;
+    // if region_is_enclosed {
+    //     // We never touched the edge of the grid, so check if all boundary regions are identical
+    //     if !boundary_regions.is_empty() {
+    //         let first_region = gardens.data[*boundary_regions.iter().next().unwrap()].region;
+    //         all_boundary_regions_same = boundary_regions.iter().all(|&idx| gardens.data[idx].region == first_region);
+    //     }
+    // }
+
+    // if all_boundary_regions_same {
+    //     println!("Region {} is enclosed by region {}", region_id, boundary_regions.iter().next().unwrap());
+    //     // Add the perimeter of this region to the perimeter of the boundary region which encloses it.
+    //     let boundary_region = boundary_regions.iter().next().unwrap();
+    //     if let Some(region_cost) = region_costs.get_mut(boundary_region) {
+    //         region_cost.perimeter += perimeter;
+    //         println!("Added {} to perimeter of region {}, final perimeter is {}", perimeter, boundary_region, region_cost.perimeter);
+    //     }
+    // }
 }
 
 fn get_plot_array(lines: Vec<String>) -> TwoDimensionalArray<GardenPlot> {
@@ -172,14 +243,6 @@ fn get_neighbour_indices(plot_idx: usize, gardens: &TwoDimensionalArray<GardenPl
     neighbours
 }
 
-fn is_collinear(plot_idx: usize, neighbour_idx: usize, line_length: usize) -> bool {
-    let plot_row = plot_idx / line_length;
-    let plot_col = plot_idx % line_length;
-    let neighbour_row = neighbour_idx / line_length;
-    let neighbour_col = neighbour_idx % line_length;
-    (neighbour_row == plot_row) || (neighbour_col == plot_col)
-}
-
 fn visit_plot(
     plot_idx: usize,
     gardens: &mut TwoDimensionalArray<GardenPlot>,
@@ -203,117 +266,13 @@ fn visit_plot(
         region_costs.insert(
             region_id,
             RegionCost {
+                plant: gardens.data.get(plot_idx).unwrap().plant,
                 area: 1,
                 perimeter: 0,
             },
         );
     }
     return;
-
-    // println!("Neighbours: {:?}", neighbours);
-    // println!("Neighbour unvisited: {:?}", neighbour_unvisited);
-
-    // Based on the arrangement of the neighbours, update this plot's cost.
-    // - Possibilities:
-    //     * 1 neighbour (central A):
-    //            D D D
-    //            A A C
-    //            B C E
-    //          - always adds "1" to the side cost, because of the end
-    //          - If the single neighbour is _not visited_ already, add an extra "2"
-    //            for the continous sides (top and bottom).
-    //          - If the single neighbour is visited already, need to check how many "corners"
-    //            it has (i.e., how many of the neighbours' neighbours are not collinear with the node being visited).
-    //     * 2 neighbours, arrangement 1 (central A):
-    //          A A A
-    //          - Adds "0" to the side cost if either neighbour is already visited.
-    //          - Otherwise, adds "2" for continuous top and bottom.
-    //     * 2 neighbours, arrangement 2 (top central A):
-    //          A A B
-    //          C A B
-    //          - Adds 1 to side cost per unvisited neighbour, otherwise 0.
-    //      * 3 neighbours (only one arrangement, symmetric)
-    //          C C C
-    //          A A A
-    //          B A B
-    //          - Adds 0 to side cost if any neighbour is visited (I think).
-    //          - If none are visited, adds 1 to the side cost for the top fence.
-    //      * 4 neighbours (only one arrangement)
-    //          C A C
-    //          A A A
-    //          B A B
-    //          - always adds 0 to side cost
-
-    // let mut side_cost = 0;
-    // match neighbours.len() {
-    //     0 => {
-    //         //println!("No neighbors - adding cost of 4");
-    //         side_cost += 4;
-    //     }
-    //     1 => {
-    //         let n_idx = neighbours.first().unwrap();
-    //         //println!("1 neighbor - initial cost of 1");
-    //         side_cost = 1; // Always need the end
-    //         if neighbour_unvisited[0] {
-    //             //println!("1 neighbor (unvisited) - adding cost of 2 for top/bottom");
-    //             side_cost += 2; // Add top and bottom if neighbor unvisited
-    //         } else {
-    //             //println!("1 neighbor (visited) - checking non-collinear neighbors");
-    //             // If neighbour is visited, get the neighbours' neighbours, and increment the
-    //             // side count by 1 for each one which is non-collinear with the current plot.
-    //             let n_neighbours = get_neighbour_indices(*n_idx, gardens);
-    //             for n_neighbour in n_neighbours.iter() {
-    //                 if *n_neighbour != plot_idx && !is_collinear(*n_neighbour, *n_idx, gardens.line_length) {
-    //                     //println!("Found non-collinear neighbor - adding cost of 1");
-    //                     side_cost += 1;
-    //                 }
-    //             }
-    //         }
-    //     }
-    //     2 => {
-    //         let n1_idx = neighbours[0];
-    //         let n2_idx = neighbours[1];
-            
-    //         //println!("2 neighbors - checking if straight line");
-    //         // Check if neighbors are in a straight line by comparing their indices
-    //         let is_straight = is_collinear(n1_idx, n2_idx, gardens.line_length);
-            
-    //         if is_straight {
-    //             //println!("2 neighbors (straight line)");
-    //             // Straight line arrangement
-    //             if neighbour_unvisited[0] && neighbour_unvisited[1] {
-    //                 //println!("Both neighbors unvisited - adding cost of 2");
-    //                 side_cost = 2; // Add 2 for continuous top/bottom sides
-    //             }
-    //         } else {
-    //             //println!("2 neighbors (corner)");
-    //             // Corner arrangement
-    //             for &is_unvisited in &neighbour_unvisited {
-    //                 if is_unvisited {
-    //                     //println!("Unvisited neighbor in corner - adding cost of 1");
-    //                     side_cost += 1;
-    //                 }
-    //             }
-    //         }
-    //     }
-    //     3 => {
-    //         //println!("3 neighbors");
-    //         if neighbour_unvisited.iter().all(|&x| x) {
-    //             //println!("All neighbors unvisited - adding cost of 1");
-    //             side_cost = 1; // Add 1 for the top fence
-    //         }
-    //     }
-    //     4 => {
-    //         //println!("4 neighbors - no additional cost");
-    //         side_cost = 0; // Always 0 for 4 neighbors
-    //     }
-    //     _ => {
-    //         unreachable!("Impossible to have more than 4 neighbours.");
-    //     }
-    // }
-
-    // // Update the plot and the region cost.
-
 }
 
 fn complete_region(
@@ -345,8 +304,91 @@ fn complete_region(
 
     // Calculate the cost of fencing the region by tracing its perimeter.
     // Start at the smallest index in the region which guarantees we are at the top left in a 2D grid.
-    let perimeter = trace_region_boundary(smallest_idx, region_id, gardens);
-    region_costs.get_mut(&region_id).unwrap().perimeter = perimeter;
+    let (edges, outer_perimeter) = trace_region_boundary(smallest_idx, region_id, gardens);
+    region_costs.get_mut(&region_id).unwrap().perimeter = outer_perimeter; // FIXME: Calculate the inner perimeter later as well.
+
+    // Now determine if this region has any "holes" in it which also need to be fenced. Algorithm:
+    // 1. Find the 2D bounding box of the region by finding the min and max row and column indices from the edges.
+    let mut min_row = usize::MAX;
+    let mut max_row = 0;
+    let mut min_col = usize::MAX;
+    let mut max_col = 0;
+    for edge in &edges {
+        let start_row = edge.start_idx / gardens.line_length;
+        let start_col = edge.start_idx % gardens.line_length;
+        let end_row = edge.end_idx / gardens.line_length;
+        let end_col = edge.end_idx % gardens.line_length;
+
+        min_row = min_row.min(start_row).min(end_row);
+        max_row = max_row.max(start_row).max(end_row);
+        min_col = min_col.min(start_col).min(end_col);
+        max_col = max_col.max(start_col).max(end_col);
+    }
+
+    // 2. Create a temporary array to determine which plots in the bounding box have been visited during tracing 'region_id'.
+    // Flood-fill the bounding box to find all the plots contained within the region edges which are _NOT_ part of the region.
+    let visited_bbox: Vec<bool> = flood_fill_bounding_box(gardens, min_row, max_row, min_col, max_col, region_id);
+
+    // 3. Iterate over all the elements of visited_bbox and determine which "non-filled" plots are contained within the region
+    // identified by 'region_id'.
+    let contained_points: Vec<bool> = get_points_contained_in_region(gardens, region_id);
+
+    // 3. For each of these contained points, assign it a 'temporary region id' so that we can treat it as temporarily contiguous regardless
+    //    of the plant type. This is because we want to trace the region boundary of this hole and add it to the outer perimeter of the region.
+
+}
+
+fn get_points_contained_in_region(
+    gardens: &TwoDimensionalArray<GardenPlot>,
+) -> Vec<bool> {
+    
+}
+
+fn flood_fill_bounding_box(
+    gardens: &TwoDimensionalArray<GardenPlot>,
+    min_row: usize,
+    max_row: usize,
+    min_col: usize,
+    max_col: usize,
+    region_id: usize,
+) -> Vec<bool> {
+    let rows = max_row - min_row + 1;
+    let cols = max_col - min_col + 1;
+    let mut visited = vec![false; rows * cols];
+    let mut queue = VecDeque::new();
+
+    // Enqueue all cells inside the bounding box that are NOT part of the region
+    for r in min_row..=max_row {
+        for c in min_col..=max_col {
+            let idx = r * gardens.line_length + c;
+            let local_idx = (r - min_row) * cols + (c - min_col);
+            if gardens.data[idx].region != Some(region_id) && !visited[local_idx] {
+                visited[local_idx] = true;
+                queue.push_back((r, c));
+            }
+        }
+    }
+
+    // 4-way flood fill
+    let directions = [(0isize, 1isize), (1, 0), (0, -1), (-1, 0)];
+    while let Some((r, c)) = queue.pop_front() {
+        for (dr, dc) in &directions {
+            let nr = r as isize + dr;
+            let nc = c as isize + dc;
+            if nr < min_row as isize || nr > max_row as isize || nc < min_col as isize || nc > max_col as isize {
+                continue;
+            }
+            let nr = nr as usize;
+            let nc = nc as usize;
+            let idx = nr * gardens.line_length + nc;
+            let local_idx = (nr - min_row) * cols + (nc - min_col);
+            if gardens.data[idx].region != Some(region_id) && !visited[local_idx] {
+                visited[local_idx] = true;
+                queue.push_back((nr, nc));
+            }
+        }
+    }
+    visited
 }
 
 fn discover_region_costs(gardens: &mut TwoDimensionalArray<GardenPlot>) -> GardenCostMap {
@@ -378,11 +420,335 @@ fn main() {
         .map(|item| {
             let local_cost = item.1.area * item.1.perimeter;
             println!(
-                "For region {}, the area was {} and perimeter {}, giving a total cost of {}.",
-                item.0, item.1.area, item.1.perimeter, local_cost
+                "For region {} with plant type {}, the area was {} and perimeter {}, giving a total cost of {}.",
+                item.0, item.1.plant, item.1.area, item.1.perimeter, local_cost
             );
             local_cost
         }) // return the value of each region
         .sum();
     println!("Cost of fencing all regions: {}", cost);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Helper function to create a simple garden for testing
+    fn create_test_garden(pattern: &[&str]) -> TwoDimensionalArray<GardenPlot> {
+        let line_length = pattern[0].len();
+        let plots: Vec<GardenPlot> = pattern
+            .iter()
+            .flat_map(|line| {
+                line.chars().map(|c| GardenPlot {
+                    plant: c,
+                    region: None,
+                    neighbours: Vec::new(),
+                })
+            })
+            .collect();
+        TwoDimensionalArray::new_from_data(plots, line_length)
+    }
+
+    // Helper function to assign regions to a garden
+    fn assign_regions(gardens: &mut TwoDimensionalArray<GardenPlot>, region_assignments: &[(usize, usize)]) {
+        for &(idx, region_id) in region_assignments {
+            gardens.data[idx].region = Some(region_id);
+        }
+    }
+
+    #[test]
+    fn test_simple_square_region() {
+        // Create a 3x3 garden with a 2x2 region in the top-left corner
+        let mut gardens = create_test_garden(&[
+            "AAA",
+            "AAA",
+            "BBB",
+        ]);
+        
+        // Assign region 0 to the A's
+        assign_regions(&mut gardens, &[
+            (0, 0), (1, 0), (2, 0),
+            (3, 0), (4, 0), (5, 0),
+        ]);
+        
+        let mut region_costs = HashMap::new();
+        region_costs.insert(0, RegionCost {
+            plant: 'A',
+            area: 6,
+            perimeter: 0,
+        });
+        
+        // Trace the boundary starting from the top-left corner
+        let (_, perimeter) = trace_region_boundary(0, 0, &gardens);
+        // The perimeter should be 4 (1+1+1+1) - each continuous side counts as 1
+        assert_eq!(perimeter, 4);
+    }
+
+    #[test]
+    fn test_region_with_hole() {
+        // Create a 4x4 garden with a region that has a hole
+        let mut gardens = create_test_garden(&[
+            "AAAA",
+            "ABBA",
+            "ABBA",
+            "AAAA",
+        ]);
+        
+        // Assign region 0 to the A's
+        assign_regions(&mut gardens, &[
+            (0, 0), (1, 0), (2, 0), (3, 0),
+            (4, 0), (7, 0),
+            (8, 0), (11, 0),
+            (12, 0), (13, 0), (14, 0), (15, 0),
+        ]);
+        
+        // Assign region 1 to the B's
+        assign_regions(&mut gardens, &[
+            (5, 1), (6, 1),
+            (9, 1), (10, 1),
+        ]);
+        
+        let mut region_costs = HashMap::new();
+        region_costs.insert(0, RegionCost {
+            plant: 'A',
+            area: 12,
+            perimeter: 0,
+        });
+        region_costs.insert(1, RegionCost {
+            plant: 'B',
+            area: 4,
+            perimeter: 0,
+        });
+        
+        // Trace the boundary starting from the top-left corner
+        let (_, perimeter) = trace_region_boundary(0, 0, &gardens);
+        // The perimeter should be 4 (outer boundary), and then tracing the next region should add 4 more.
+        assert_eq!(perimeter, 8);
+        let (_, perimeter) = trace_region_boundary(5, 1, &gardens);
+        assert_eq!(perimeter, 4);
+    }
+
+    #[test]
+    fn test_complex_pattern_from_full_test_input() {
+        // Create a small section of the input pattern
+        let mut gardens = create_test_garden(&[
+            "YYYYYYYYYYYYYYYYY",
+            "YYYYYYYYRZIZYYYYY",
+            "YYYYYYYYYZZZYYYYY",
+            "YYYYYYYYYYZZYYYYY",
+            "YYYYYYYYYYZZYYFYY",
+            "YYYYYYYYYYYYYYYYY",
+        ]);
+
+        // Y region (0)
+        assign_regions(&mut gardens, &[
+            (0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (6, 0), (7, 0), (8, 0), (9, 0), (10, 0), (11, 0), (12, 0), (13, 0), (14, 0), (15, 0), (16, 0),
+            (17, 0), (18, 0), (19, 0), (20, 0), (21, 0), (22, 0), (23, 0), (24, 0), (29, 0), (30, 0), (31, 0), (32, 0), (33, 0),
+            (34, 0), (35, 0), (36, 0), (37, 0), (38, 0), (39, 0), (40, 0), (41, 0), (42, 0), (46, 0), (47, 0), (48, 0), (49, 0), (50, 0),
+            (51, 0), (52, 0), (53, 0), (54, 0), (55, 0), (56, 0), (57, 0), (58, 0), (59, 0), (60, 0), (63, 0), (64, 0), (65, 0), (66, 0), (67, 0),
+            (68, 0), (69, 0), (70, 0), (71, 0), (72, 0), (73, 0), (74, 0), (75, 0), (76, 0), (77,0), (80, 0), (81, 0), (83, 0), (84, 0),
+            (85, 0), (86, 0), (87, 0), (88, 0), (89, 0), (90, 0), (91, 0), (92, 0), (93, 0), (94, 0), (95, 0), (96, 0), (97, 0), (98, 0), (99, 0), (100, 0), (101, 0)
+        ]);
+        
+        
+        // Z region (2)
+        assign_regions(&mut gardens, &[
+            (26, 2), (28, 2),
+            (43, 2), (44, 2), (45, 2),
+            (61, 2), (62, 2),
+            (78, 2), (79, 2),
+        ]);
+        
+        // I region (3)
+        assign_regions(&mut gardens, &[
+            (27, 3),
+        ]);
+        
+        let mut region_costs = HashMap::new();
+        region_costs.insert(0, RegionCost { plant: 'Y', area: 82, perimeter: 0 });
+        region_costs.insert(2, RegionCost { plant: 'Z', area: 9, perimeter: 0 });
+        region_costs.insert(3, RegionCost { plant: 'I', area: 1, perimeter: 0 });
+
+        // Test tracing the boundary of the Y region
+        let (_, perimeter) = trace_region_boundary(0, 0, &gardens);
+        // The perimeter should be 18 (4 for the outer boundary, 10 for the inner region of Z/I/R,
+        // and 4 for the inner region of F)
+        assert_eq!(perimeter, 18);
+        
+        // Test tracing the boundary of the Z region
+        let (_, perimeter) = trace_region_boundary(26, 2, &gardens);
+        
+        // The perimeter should be 10 (each continuous side counts as 1)
+        assert_eq!(perimeter, 10);
+
+        // Test tracing the boundary of the I region
+        let (_, perimeter) = trace_region_boundary(27, 3, &gardens);
+        assert_eq!(perimeter, 4);
+
+    }
+
+    #[test]
+    fn test_region_at_grid_boundary() {
+        // Create a 3x3 garden with a region at the grid boundary
+        let mut gardens = create_test_garden(&[
+            "AAA",
+            "AAA",
+            "BBB",
+        ]);
+        
+        // Assign region 0 to the A's
+        assign_regions(&mut gardens, &[
+            (0, 0), (1, 0), (2, 0),
+            (3, 0), (4, 0), (5, 0),
+        ]);
+        
+        // Assign region 1 to the B's
+        assign_regions(&mut gardens, &[
+            (6, 1), (7, 1), (8, 1),
+        ]);
+
+        let mut region_costs = HashMap::new();
+        region_costs.insert(0, RegionCost {
+            plant: 'A',
+            area: 6,
+            perimeter: 0,
+        });
+        region_costs.insert(1, RegionCost {
+            plant: 'B',
+            area: 3,
+            perimeter: 0,
+        });
+        
+        // Trace the boundary starting from the top-left corner
+        let (_, perimeter) = trace_region_boundary(0, 0, &gardens);
+        
+        // The perimeter should be 4 (each continuous side counts as 1)
+        assert_eq!(perimeter, 4);
+
+        let (_, perimeter) = trace_region_boundary(6, 1, &gardens);
+        assert_eq!(perimeter, 4);
+
+        // Should not have added any more perimeter to region 0
+        assert_eq!(region_costs.get(&0).unwrap().perimeter, 0);
+    }
+
+    #[test]
+    fn test_region_with_diagonal_neighbors() {
+        // Create a 3x3 garden with a region that has diagonal neighbors
+        let mut gardens = create_test_garden(&[
+            "AAA",
+            "ABA",
+            "AAA",
+        ]);
+        
+        // Assign region 0 to the A's
+        assign_regions(&mut gardens, &[
+            (0, 0), (1, 0), (2, 0),
+            (3, 0), (5, 0),
+            (6, 0), (7, 0), (8, 0),
+        ]);
+        
+        // Assign region 1 to the B
+        assign_regions(&mut gardens, &[
+            (4, 1),
+        ]);
+        
+        let mut region_costs = HashMap::new();
+        region_costs.insert(0, RegionCost {
+            plant: 'A',
+            area: 8,
+            perimeter: 0,
+        });
+        region_costs.insert(1, RegionCost {
+            plant: 'B',
+            area: 1,
+            perimeter: 0,
+        });
+        
+        // Trace the boundary starting from the top-left corner
+        let (_, perimeter) = trace_region_boundary(0, 0, &gardens);
+        
+        // The perimeter should be 4 (each continuous side counts as 1)
+        assert_eq!(perimeter, 4);
+    }
+
+    #[test]
+    fn test_flood_fill_bounding_box_with_hole() {
+        // 4x4 garden, region 0 is a 2x2 square in the center, rest is unassigned
+        let mut gardens = create_test_garden(&[
+            "AAAA",
+            "ABBA",
+            "ABBA",
+            "AAAA",
+        ]);
+        assign_regions(&mut gardens, &[
+            (0, 0), (1, 0), (2, 0), (3, 0),
+            (4, 0), (7, 0),
+            (8, 0), (11, 0),
+            (12, 0), (13, 0), (14, 0), (15, 0),
+        ]);
+        // Bounding box is the whole grid
+        let visited = flood_fill_bounding_box(&gardens, 0, 3, 0, 3, 0);
+        // Only the 2x2 center should be visited, not the outer edges already assigned.
+        let expected = vec![false, false, false, false,
+                            false, true, true, false,
+                            false, true, true, false,
+                            false, false, false, false];
+        assert_eq!(visited, expected);
+    }
+
+    #[test]
+    fn test_flood_fill_bounding_box_full_region() {
+        // 2x2 garden, all assigned to region 0
+        let mut gardens = create_test_garden(&[
+            "AA",
+            "AA",
+        ]);
+        assign_regions(&mut gardens, &[
+            (0, 0), (1, 0), (2, 0), (3, 0),
+        ]);
+        let visited = flood_fill_bounding_box(&gardens, 0, 1, 0, 1, 0);
+        // None should be reachable from outside
+        let expected = vec![false, false,
+                            false, false];
+        assert_eq!(visited, expected);
+    }
+
+    #[test]
+    fn test_flood_fill_bounding_box_complex() {
+        let mut gardens = create_test_garden(&[
+            "YYYYYYYYYYYYYYYYY",
+            "YYYYYYYYRZIZYYYYY",
+            "YYYYYYYYYZZZYYYYY",
+            "YYYYYYYYYYZZYYYYY",
+            "YYYYYYYYYYZZYYFYY",
+            "YYYYYYYYYYYYYYYYY",
+        ]);
+        assign_regions(&mut gardens, &[
+            (0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (6, 0), (7, 0), (8, 0), (9, 0), (10, 0), (11, 0), (12, 0), (13, 0), (14, 0), (15, 0), (16, 0),
+            (17, 0), (18, 0), (19, 0), (20, 0), (21, 0), (22, 0), (23, 0), (24, 0), (29, 0), (30, 0), (31, 0), (32, 0), (33, 0),
+            (34, 0), (35, 0), (36, 0), (37, 0), (38, 0), (39, 0), (40, 0), (41, 0), (42, 0), (46, 0), (47, 0), (48, 0), (49, 0), (50, 0),
+            (51, 0), (52, 0), (53, 0), (54, 0), (55, 0), (56, 0), (57, 0), (58, 0), (59, 0), (60, 0), (63, 0), (64, 0), (65, 0), (66, 0), (67, 0),
+            (68, 0), (69, 0), (70, 0), (71, 0), (72, 0), (73, 0), (74, 0), (75, 0), (76, 0), (77,0), (80, 0), (81, 0), (83, 0), (84, 0),
+            (85, 0), (86, 0), (87, 0), (88, 0), (89, 0), (90, 0), (91, 0), (92, 0), (93, 0), (94, 0), (95, 0), (96, 0), (97, 0), (98, 0), (99, 0), (100, 0), (101, 0)
+        ]);
+        let visited = flood_fill_bounding_box(&gardens, 0, 5, 0, 16, 0);
+        // The expected flood fill result should cover all cells labelled "R,Z,I", and the single "F" cell in the following pattern:
+            // "YYYYYYYYYYYYYYYYY",
+            // "YYYYYYYYRZIZYYYYY",
+            // "YYYYYYYYYZZZYYYYY",
+            // "YYYYYYYYYYZZYYYYY",
+            // "YYYYYYYYYYZZYYFYY",
+            // "YYYYYYYYYYYYYYYYY",
+        // Y = false, R/Z/I/F = true
+        let expected = vec![
+            false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+            false, false, false, false, false, false, false, false, true, true, true, true, false, false, false, false, false,
+            false, false, false, false, false, false, false, false, false, true, true, true, false, false, false, false, false,
+            false, false, false, false, false, false, false, false, false, false, true, true, false, false, false, false, false,
+            false, false, false, false, false, false, false, false, false, false, true, true, false, false, true, false, false,
+            false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+        ];
+        assert_eq!(visited, expected);
+    }
 }

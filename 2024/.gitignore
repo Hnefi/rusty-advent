@@ -1,0 +1,4 @@
+cpp_proj/build/*
+cpp_proj/.cache/*
+cpp_proj/inputs/*
+cpp_proj/test_results/*

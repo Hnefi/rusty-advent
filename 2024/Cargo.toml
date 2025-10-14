@@ -9,6 +9,6 @@ members = [
   "day4",
   "day5",
   "day6",
-  "day12",
+  "day12", "day13",
 ]
 resolver = "2"
