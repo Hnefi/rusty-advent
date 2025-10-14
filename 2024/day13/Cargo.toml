@@ -1,0 +1,12 @@
+[package]
+name = "day13"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+commons = { "path" = "../commons/" }
+faer = "0.20.2"
+quit = "2.0.0"
+
+[profile.dev.package.faer]
+opt-level = 3

@@ -1,0 +1,6 @@
+Solution idea:
+- build equations:
+    N_A * D_Ax + N_B + D_Bx = Px
+    N_B * D_By + N_B + D_By = Py
+    Token cost = 3N_A + N_B
+- solve for all N_A, N_B < 100
