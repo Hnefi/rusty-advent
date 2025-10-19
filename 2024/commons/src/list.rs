@@ -1,3 +1,5 @@
+#![allow(unused, dead_code)]
+
 pub struct List<T> {
     head: Link<T>,
     tail: Link<T>,
